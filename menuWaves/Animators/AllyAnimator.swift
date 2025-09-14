@@ -9,101 +9,60 @@ import Foundation
 import AppKit
 
 class AllyAnimator {
+    // MARK: - Constants
+    private enum AnimationTiming {
+        static let fadeInDuration: TimeInterval = 2.5
+        static let holdDuration: TimeInterval = 3.0
+        static let flipDuration: TimeInterval = 1.0
+        static let countdownDuration: TimeInterval = 6.0
+        static let fadeOutDuration: TimeInterval = 1.5
+        static let gradientSpeed: CGFloat = 0.25
+    }
+    
+    // MARK: - Properties
     // Ally text animation properties
-    var allyDrawProgress: CGFloat = 0 // 0 -> 2 (0-1: fade-in, 1-2: fade-out)
+    private(set) var allyDrawProgress: CGFloat = 0 // 0 -> 2 (0-1: fade-in, 1-2: fade-out)
+    
+    // Custom text properties
+    private(set) var firstText: String = "Thanh Solar"
+    private(set) var secondText: String = "NEXT"
     
     // Flip animation properties
-    var isFlipping: Bool = false
-    var flipProgress: CGFloat = 0 // 0 -> 1 (flip animation progress)
-    var showCountdown: Bool = false
+    private(set) var isFlipping: Bool = false
+    private(set) var flipProgress: CGFloat = 0 // 0 -> 1 (flip animation progress)
+    private(set) var showCountdown: Bool = false
     
     // Gradient animation properties for "NEXT"
-    var nextGradientStartTime: TimeInterval = 0
-    var nextGradientProgress: CGFloat = 0 // 0 -> 1 (gradient animation progress)
-    var isNextGradientActive: Bool = false
+    private var nextGradientStartTime: TimeInterval = 0
+    private(set) var nextGradientProgress: CGFloat = 0 // 0 -> 1 (gradient animation progress)
+    private(set) var isNextGradientActive: Bool = false
     
     // Timer
-    var allyFrameTimer: Timer?
+    private var allyFrameTimer: Timer?
     
-    // Callback để notify updates
+    // Callback to notify updates
     var onUpdate: (() -> Void)?
     
+    // MARK: - Public Methods
     func startAllyAnimation() {
         let startTime = CACurrentMediaTime()
         allyDrawProgress = 0
         
         allyFrameTimer?.invalidate()
-        allyFrameTimer = Timer.scheduledTimer(withTimeInterval: 1.0/60.0, repeats: true) { [weak self] t in
+        allyFrameTimer = Timer.scheduledTimer(withTimeInterval: 1.0/60.0, repeats: true) { [weak self] timer in
             guard let self = self else { 
-                t.invalidate()
+                timer.invalidate()
                 return 
             }
             
             let elapsed = CACurrentMediaTime() - startTime
-            
-            if elapsed < 2.5 {
-                self.allyDrawProgress = CGFloat(elapsed / 2.5) // 0 -> 1 (fade-in)
-                
-                // Kích hoạt hiệu ứng gradient ngay từ đầu để liền mạch
-                if !self.isNextGradientActive {
-                    self.isNextGradientActive = true
-                    self.nextGradientStartTime = startTime
-                }
-                
-                // Cập nhật gradient progress cho NEXT
-                if self.isNextGradientActive {
-                    let gradientElapsed = CACurrentMediaTime() - self.nextGradientStartTime
-                    self.nextGradientProgress = CGFloat(fmod(gradientElapsed * 0.25, 1.0))
-                }
-            } else if elapsed < 5.5 {
-                self.allyDrawProgress = 1.0 // giữ "Thanh Solar NEXT" lâu hơn (3 giây)
-                
-                // Tiếp tục gradient progress cho NEXT
-                if self.isNextGradientActive {
-                    let gradientElapsed = CACurrentMediaTime() - self.nextGradientStartTime
-                    self.nextGradientProgress = CGFloat(fmod(gradientElapsed * 0.25, 1.0))
-                }
-            } else if elapsed < 6.5 {
-                // Bắt đầu hiệu ứng lật
-                if !self.isFlipping {
-                    self.isFlipping = true
-                    self.flipProgress = 0
-                }
-                self.flipProgress = CGFloat((elapsed - 5.5) / 1.0) // flip trong 1 giây
-                if self.flipProgress >= 0.5 && !self.showCountdown {
-                    self.showCountdown = true
-                }
-                
-                // Tiếp tục gradient trong giai đoạn flip để liền mạch
-                if self.isNextGradientActive && !self.showCountdown {
-                    let gradientElapsed = CACurrentMediaTime() - self.nextGradientStartTime
-                    self.nextGradientProgress = CGFloat(fmod(gradientElapsed * 0.25, 1.0))
-                }
-            } else if elapsed < 12.5 {
-                self.flipProgress = 1.0
-                self.showCountdown = true
-                
-                // Tiếp tục gradient trong giai đoạn countdown (nếu cần)
-                if self.isNextGradientActive && !self.showCountdown {
-                    let gradientElapsed = CACurrentMediaTime() - self.nextGradientStartTime
-                    self.nextGradientProgress = CGFloat(fmod(gradientElapsed * 0.4, 1.0))
-                }
-            } else if elapsed < 14.0 {
-                self.allyDrawProgress = 1.0 + CGFloat((elapsed-12.5)/1.5) // fade-out
-            } else {
-                self.allyDrawProgress = 2.0
-                self.isFlipping = false
-                self.showCountdown = false
-                self.flipProgress = 0
-                self.isNextGradientActive = false
-                self.nextGradientProgress = 0
-                t.invalidate()
-                self.allyFrameTimer = nil
-            }
-            
-            // Trigger update callback
-            self.onUpdate?()
+            self.updateAnimation(elapsed: elapsed, startTime: startTime, timer: timer)
         }
+    }
+    
+    func updateCustomText(firstText: String, secondText: String) {
+        self.firstText = firstText
+        self.secondText = secondText
     }
     
     func reset() {
@@ -123,7 +82,7 @@ class AllyAnimator {
         let targetDate = calendar.date(from: DateComponents(year: 2050, month: 1, day: 1)) ?? Date()
         let timeRemaining = targetDate.timeIntervalSince(now)
         
-        if timeRemaining <= 0 {
+        guard timeRemaining > 0 else {
             return "Happy 2050!"
         }
         
@@ -133,5 +92,112 @@ class AllyAnimator {
         let seconds = Int(timeRemaining) % 60
         
         return String(format: "%dd" + " " + " " + " " + "%02d:%02d:%02d", days, hours, minutes, seconds)
+    }
+    
+    // MARK: - Preview Control Methods
+    /// Sets the animator to preview mode for text customization
+    func setPreviewMode(drawProgress: CGFloat = 1.0, showCountdown: Bool = false, isFlipping: Bool = false, flipProgress: CGFloat = 0, isGradientActive: Bool = true) {
+        allyDrawProgress = drawProgress
+        self.showCountdown = showCountdown
+        self.isFlipping = isFlipping
+        self.flipProgress = flipProgress
+        isNextGradientActive = isGradientActive
+        if isGradientActive {
+            nextGradientStartTime = CACurrentMediaTime()
+        }
+    }
+    
+    /// Updates the gradient progress for preview mode
+    func updateGradientForPreview(_ progress: CGFloat) {
+        nextGradientProgress = progress
+    }
+    
+    // MARK: - Private Methods
+    private func updateAnimation(elapsed: TimeInterval, startTime: TimeInterval, timer: Timer) {
+        let fadeInEnd = AnimationTiming.fadeInDuration
+        let holdEnd = fadeInEnd + AnimationTiming.holdDuration
+        let flipEnd = holdEnd + AnimationTiming.flipDuration
+        let countdownEnd = flipEnd + AnimationTiming.countdownDuration
+        let fadeOutEnd = countdownEnd + AnimationTiming.fadeOutDuration
+        
+        switch elapsed {
+        case 0..<fadeInEnd:
+            handleFadeInPhase(elapsed: elapsed, startTime: startTime)
+        case fadeInEnd..<holdEnd:
+            handleHoldPhase(elapsed: elapsed, startTime: startTime)
+        case holdEnd..<flipEnd:
+            handleFlipPhase(elapsed: elapsed - holdEnd)
+        case flipEnd..<countdownEnd:
+            handleCountdownPhase()
+        case countdownEnd..<fadeOutEnd:
+            handleFadeOutPhase(elapsed: elapsed - countdownEnd)
+        default:
+            handleAnimationComplete(timer: timer)
+        }
+        
+        // Trigger update callback
+        onUpdate?()
+    }
+    
+    private func handleFadeInPhase(elapsed: TimeInterval, startTime: TimeInterval) {
+        allyDrawProgress = CGFloat(elapsed / AnimationTiming.fadeInDuration) // 0 -> 1 (fade-in)
+        
+        // Activate gradient effect from the beginning for seamless transition
+        if !isNextGradientActive {
+            isNextGradientActive = true
+            nextGradientStartTime = startTime
+        }
+        
+        updateGradientProgress(startTime: nextGradientStartTime)
+    }
+    
+    private func handleHoldPhase(elapsed: TimeInterval, startTime: TimeInterval) {
+        allyDrawProgress = 1.0 // keep custom text longer
+        updateGradientProgress(startTime: nextGradientStartTime)
+    }
+    
+    private func handleFlipPhase(elapsed: TimeInterval) {
+        if !isFlipping {
+            isFlipping = true
+            flipProgress = 0
+        }
+        
+        flipProgress = CGFloat(elapsed / AnimationTiming.flipDuration) // flip in 1 second
+        
+        if flipProgress >= 0.5 && !showCountdown {
+            showCountdown = true
+        }
+        
+        // Continue gradient during flip phase for seamless transition
+        if isNextGradientActive && !showCountdown {
+            updateGradientProgress(startTime: nextGradientStartTime)
+        }
+    }
+    
+    private func handleCountdownPhase() {
+        flipProgress = 1.0
+        showCountdown = true
+    }
+    
+    private func handleFadeOutPhase(elapsed: TimeInterval) {
+        allyDrawProgress = 1.0 + CGFloat(elapsed / AnimationTiming.fadeOutDuration) // fade-out
+    }
+    
+    private func handleAnimationComplete(timer: Timer) {
+        allyDrawProgress = 2.0
+        isFlipping = false
+        showCountdown = false
+        flipProgress = 0
+        isNextGradientActive = false
+        nextGradientProgress = 0
+        timer.invalidate()
+        allyFrameTimer = nil
+    }
+    
+    private func updateGradientProgress(startTime: TimeInterval) {
+        if isNextGradientActive {
+            let gradientElapsed = CACurrentMediaTime() - startTime
+            nextGradientProgress = CGFloat(fmod(gradientElapsed * AnimationTiming.gradientSpeed, 1.0))
+        }
     }
 }

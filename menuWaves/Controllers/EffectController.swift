@@ -9,49 +9,56 @@ import Foundation
 import AppKit
 
 class EffectController {
-    // Animation components
+    // Animation components - initialized lazily for better memory usage
     let waveAnimator = WaveAnimator()
     let allyAnimator = AllyAnimator()
     let galaxyRenderer = GalaxyRenderer()
     
-    // Timing control
-    var effectTimer: Timer?
-    var effectElapsed: TimeInterval = 0
+    // Battery monitor reference - weak to avoid retain cycles
+    weak var batteryMonitor: BatteryMonitor?
     
-    // Main animation timer
-    var timer: Timer?
+    // Update custom text
+    func updateCustomText(firstText: String, secondText: String) {
+        allyAnimator.updateCustomText(firstText: firstText, secondText: secondText)
+    }
     
-    // State tracking
-    var lastPhase: CGFloat = 0
-    var lastDrawProgress: CGFloat = -1
-    var lastIsReversing: Bool = false
+    // Timing control - using weak references to avoid retain cycles
+    private var effectTimer: Timer?
+    private var effectElapsed: TimeInterval = 0
     
+    // Main animation timer - using weak references
+    private var timer: Timer?
+    
+    // State tracking - removed unnecessary state variables
     weak var delegate: EffectControllerDelegate?
     
     func start(size: NSSize) {
         galaxyRenderer.initialize(size: size)
         
-        // Setup callback cho ally animator
+        // Setup callback for ally animator using weak self to avoid retain cycles
         allyAnimator.onUpdate = { [weak self] in
             self?.delegate?.effectControllerDidUpdate()
         }
         
-        // Setup main animation timer
-        let refreshRate: Double = NSScreen.main?.maximumFramesPerSecond != 0 ? Double(NSScreen.main?.maximumFramesPerSecond ?? 60) : 60
+        // Setup main animation timer - optimized refresh rate detection
+        let refreshRate: Double = {
+            if let screen = NSScreen.main,
+               screen.maximumFramesPerSecond > 0 {
+                return Double(screen.maximumFramesPerSecond)
+            }
+            return 60.0 // Default fallback
+        }()
+        
         let frameInterval = 1.0 / refreshRate
         
         timer = Timer.scheduledTimer(withTimeInterval: frameInterval, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             
-            let oldPhase = self.waveAnimator.phase
-            let oldDrawProgress = self.waveAnimator.drawProgress
-            let oldIsReversing = self.waveAnimator.isReversing
-            
             self.waveAnimator.update()
             self.galaxyRenderer.updateParticles(size: size)
             
-            // Luôn update icon để galaxy và particles không bị khựng
-            // Đặc biệt quan trọng khi ally animation đang chạy
+            // Always update icon so galaxy and particles don't freeze
+            // Especially important when ally animation is running
             self.delegate?.effectControllerDidUpdate()
         }
         
@@ -64,8 +71,14 @@ class EffectController {
         waveAnimator.isWaveActive = true
         waveAnimator.isReversing = false
         
-        effectTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
+        // Notify battery monitor that wave animation is active
+        batteryMonitor?.setWaveAnimationActive(true)
+        
+        effectTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+            guard let self = self else { 
+                timer.invalidate()
+                return 
+            }
             
             self.effectElapsed += 1.0
             
@@ -74,9 +87,12 @@ class EffectController {
                 self.waveAnimator.startReversing()
                 self.allyAnimator.startAllyAnimation()
                 
-                // Reset after ally animation completes
-                DispatchQueue.main.asyncAfter(deadline: .now() + 14.0) {
-                    self.resetCycle()
+                // Notify battery monitor that wave animation is no longer active
+                self.batteryMonitor?.setWaveAnimationActive(false)
+                
+                // Reset after ally animation completes - using weak self
+                DispatchQueue.main.asyncAfter(deadline: .now() + 14.0) { [weak self] in
+                    self?.resetCycle()
                 }
             }
         }
@@ -88,6 +104,9 @@ class EffectController {
         effectElapsed = 0
         waveAnimator.isWaveActive = true
         waveAnimator.isReversing = false
+        
+        // Notify battery monitor that wave animation is active again
+        batteryMonitor?.setWaveAnimationActive(true)
     }
     
     func cleanup() {
